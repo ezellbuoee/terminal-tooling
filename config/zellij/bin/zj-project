@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Fuzzy-pick a project and open it as a new Zellij tab using the dev layout.
+#   zj-project --list   print the project folders only (used by zj-workspace)
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 ROOTS="$HOME/.config/zellij/project-roots"
 list() {
@@ -11,6 +12,7 @@ list() {
       | sed -E 's|/(\.git\|pom\.xml\|go\.mod\|package\.json)$||' | sort -u
   done < "$ROOTS"
 }
+[[ "${1:-}" == --list ]] && { list; exit 0; }
 sel="$(list | sed "s|^$HOME|~|" | fzf --prompt='project > ' --height=100% --reverse --preview 'eza -la --icons --git --color=always $(echo {} | sed "s|^~|$HOME|") 2>/dev/null | head -40')"
 [[ -z "$sel" ]] && exit 0
 dir="${sel/#\~/$HOME}"; name="$(basename "$dir")"

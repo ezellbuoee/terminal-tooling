@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# Task workspaces: one git worktree + branch per task, opened as its own Zellij tab
+# with a coding agent started in the work pane. Throw it away when the task is done.
+#   zj-workspace new [REPO] [BRANCH]          create a workspace and open it (asks for what is missing)
+#   zj-workspace open [DIR]                   jump to a workspace's tab (or reopen it); picks if no DIR
+#   zj-workspace list                         print the workspaces (dir, branch, state)
+#   zj-workspace finish [--yes] [--delete-branch] [DIR]
+#                                             remove the workspace (default: the one you are in) and close its tab
+# Settings (optional) in ~/.config/terminal-tooling/workspace.conf:
+#   TT_WS_ROOT=~/workspaces     where worktrees are created (<root>/<repo>/<branch-with-dashes>)
+#   TT_WS_AGENT=claude          command typed into the work pane; empty = none
+#   TT_WS_SETUP=.workspace-setup  script in the repo run inside each new workspace (copy .env, install deps ...)
+set -uo pipefail
+# Zellij spawns panes with a minimal PATH; append (not prepend) so a caller's PATH wins
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
+export GIT_TERMINAL_PROMPT=0
+Z="$HOME/.config/zellij"
+ZJ="${TT_ZELLIJ:-zellij}"
+CONF="$HOME/.config/terminal-tooling/workspace.conf"
+
+TT_WS_ROOT="$HOME/workspaces"; TT_WS_AGENT=claude; TT_WS_SETUP=.workspace-setup
+if [[ -f "$CONF" ]]; then
+  while IFS='=' read -r k v || [[ -n "$k" ]]; do
+    v="${v%$'\r'}"; v="${v/#\~/$HOME}"
+    case "$k" in TT_WS_ROOT) [[ -n "$v" ]] && TT_WS_ROOT="$v" ;; TT_WS_AGENT) TT_WS_AGENT="$v" ;; TT_WS_SETUP) TT_WS_SETUP="$v" ;; esac
+  done < "$CONF"
+fi
+TT_WS_ROOT="${TT_WS_ROOT%/}"
+
+# TT_WS_PAUSE=1 (set by the menu) waits for Enter so a message is readable before the floating pane closes
+die() { printf '\n  %s\n' "$*" >&2; [[ -n "${TT_WS_PAUSE:-}" ]] && { printf '\n  press enter\n' >&2; read -r _; }; exit 1; }
+in_zellij() { [[ -n "${ZELLIJ:-}" || -n "${TT_ZELLIJ:-}" ]]; }
+ask() { local a; printf '  %s' "$1" >&2; read -r a || a=""; printf '%s' "$a"; }
+
+# slug BRANCH : folder / tab name for a branch (feature/ABC-1-x -> feature-ABC-1-x)
+slug() { printf '%s' "$1" | tr '/ ' '--' | tr -cd 'A-Za-z0-9._-'; }
+# main_repo DIR : the main checkout a worktree belongs to (or DIR's own repo)
+main_repo() { local c; c="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1; dirname "$c"; }
+# is_ws DIR : DIR is the top of a linked worktree under the workspace root
+is_ws() {
+  local top; top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  [[ "$top" == "$TT_WS_ROOT/"* ]] && [[ "$(git -C "$top" rev-parse --git-dir)" != "$(git -C "$top" rev-parse --git-common-dir)" ]]
+}
+
+open_tab() { # open_tab DIR NAME [AGENT]
+  local dir="$1" name="$2" agent="${3:-}"
+  in_zellij || { echo "$dir"; return 0; }
+  if "$ZJ" action query-tab-names 2>/dev/null | grep -qxF "$name"; then
+    "$ZJ" action go-to-tab-name "$name"; return 0
+  fi
+  "$ZJ" action new-tab -l dev-tab -c "$dir" -n "$name" >/dev/null
+  # the new tab's work pane has focus; typed input waits in the pane until the shell is ready
+  if [[ -n "$agent" ]]; then "$ZJ" action write-chars "$agent"; "$ZJ" action write 13; fi
+}
+
+pick_repo() {
+  local cur sel
+  cur="$(main_repo "$PWD" 2>/dev/null)" || cur=""
+  sel="$( { [[ -n "$cur" ]] && echo "$cur"; "$Z/bin/zj-project" --list | while IFS= read -r d; do [[ -e "$d/.git" ]] && echo "$d"; done; } \
+    | awk '!seen[$0]++' | sed "s|^$HOME|~|" \
+    | fzf --prompt='workspace for repo > ' --height=100% --reverse --no-info)" || return 1
+  printf '%s' "${sel/#\~/$HOME}"
+}
+
+cmd_new() {
+  local repo="${1:-}" branch="${2:-}" base dir name
+  [[ -n "$repo" ]] || repo="$(pick_repo)" || exit 0
+  repo="$(main_repo "${repo/#\~/$HOME}")" || die "$repo is not a git repository"
+  [[ -n "$branch" ]] || branch="$(ask "branch for the task (e.g. feature/ABC-123-login): ")"
+  branch="$(printf '%s' "$branch" | tr ' ' '-')"
+  [[ -n "$branch" ]] || exit 0
+  git check-ref-format --branch "$branch" >/dev/null 2>&1 || die "'$branch' is not a valid branch name"
+  name="$(slug "$branch")"; dir="$TT_WS_ROOT/$(basename "$repo")/$name"
+  [[ -e "$dir" ]] && { is_ws "$dir" && { open_tab "$dir" "$name"; exit 0; }; die "$dir already exists and is not a workspace"; }
+
+  mkdir -p "$(dirname "$dir")"
+  if git -C "$repo" show-ref --verify --quiet "refs/heads/$branch"; then
+    git -C "$repo" worktree add "$dir" "$branch" >&2 || die "could not check out $branch (is it checked out elsewhere?)"
+  else
+    printf '  fetching origin ...\n' >&2
+    git -C "$repo" fetch --quiet origin 2>/dev/null || true
+    if git -C "$repo" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+      git -C "$repo" worktree add --track -b "$branch" "$dir" "origin/$branch" >&2 || die "worktree add failed"
+    else
+      base="$(git -C "$repo" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null)" || base="HEAD"
+      git -C "$repo" worktree add --no-track -b "$branch" "$dir" "$base" >&2 || die "worktree add failed"
+    fi
+  fi
+  if [[ -n "$TT_WS_SETUP" && -x "$repo/$TT_WS_SETUP" ]]; then
+    printf '  running %s ...\n' "$TT_WS_SETUP" >&2
+    (cd "$dir" && TT_WS_REPO="$repo" "$repo/$TT_WS_SETUP") >&2 || printf '  %s failed; workspace kept\n' "$TT_WS_SETUP" >&2
+  fi
+  local agent=""; [[ -n "$TT_WS_AGENT" ]] && command -v "${TT_WS_AGENT%% *}" >/dev/null 2>&1 && agent="$TT_WS_AGENT"
+  open_tab "$dir" "$name" "$agent"
+}
+
+# workspaces : one line per workspace dir
+workspaces() {
+  [[ -d "$TT_WS_ROOT" ]] || return 0
+  local d; for d in "$TT_WS_ROOT"/*/*; do [[ -e "$d/.git" ]] && is_ws "$d" && echo "$d"; done
+}
+state() { # dirty / ahead summary for a workspace
+  local d="$1" n a
+  n="$(git -C "$d" status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
+  a="$(git -C "$d" rev-list --count '@{u}..HEAD' 2>/dev/null)" || a="$(git -C "$d" rev-list --count HEAD --not --remotes 2>/dev/null || echo '?')"
+  printf '%s changed, %s unpushed' "$n" "$a"
+}
+cmd_list() {
+  local d; while IFS= read -r d; do
+    printf '%s\t%s\t%s\n' "${d/#$HOME/~}" "$(git -C "$d" branch --show-current)" "$(state "$d")"
+  done < <(workspaces)
+}
+cmd_open() {
+  local dir="${1:-}"
+  if [[ -z "$dir" ]]; then
+    [[ -n "$(workspaces)" ]] || die "no workspaces yet; use: workspace new"
+    dir="$(cmd_list | column -t -s $'\t' | fzf --prompt='workspace > ' --height=100% --reverse --no-info | awk '{print $1}')" || exit 0
+    [[ -n "$dir" ]] || exit 0
+  fi
+  dir="${dir/#\~/$HOME}"; is_ws "$dir" || die "$dir is not a workspace"
+  dir="$(git -C "$dir" rev-parse --show-toplevel)"
+  open_tab "$dir" "$(basename "$dir")"
+}
+
+cmd_finish() {
+  local yes=0 delbranch=0 dir="" top repo branch name a
+  while [[ $# -gt 0 ]]; do case "$1" in --yes|-y) yes=1 ;; --delete-branch) delbranch=1 ;; *) dir="$1" ;; esac; shift; done
+  dir="${dir:-$PWD}"; dir="${dir/#\~/$HOME}"
+  is_ws "$dir" || die "${dir/#$HOME/~} is not a workspace (they live in ${TT_WS_ROOT/#$HOME/~})"
+  top="$(git -C "$dir" rev-parse --show-toplevel)"; repo="$(main_repo "$top")"
+  branch="$(git -C "$top" branch --show-current)"; name="$(basename "$top")"
+  if (( ! yes )); then
+    printf '\n  workspace  %s\n  branch     %s\n  state      %s\n\n' "${top/#$HOME/~}" "$branch" "$(state "$top")" >&2
+    git -C "$top" status --short | head -10 | sed 's/^/    /' >&2
+    a="$(ask "remove this workspace and close its tab? [y/N] ")"; [[ "$a" == [yY]* ]] || exit 0
+    if [[ -n "$branch" ]]; then a="$(ask "delete branch $branch too? (kept if not merged) [y/N] ")"; [[ "$a" == [yY]* ]] && delbranch=1; fi
+  fi
+  cd "$repo" || exit 1
+  git -C "$repo" worktree remove --force "$top" || die "could not remove $top"
+  rmdir "$(dirname "$top")" 2>/dev/null || true
+  if (( delbranch )) && [[ -n "$branch" ]]; then
+    git -C "$repo" branch -d "$branch" >/dev/null 2>&1 && printf '  deleted branch %s\n' "$branch" >&2 \
+      || printf '  kept branch %s (not merged; delete with: git branch -D %s)\n' "$branch" "$branch" >&2
+  fi
+  if in_zellij; then
+    if "$ZJ" action query-tab-names 2>/dev/null | grep -qxF "$name"; then
+      "$ZJ" action go-to-tab-name "$name" && "$ZJ" action close-tab
+    fi
+  fi
+  printf '  removed %s\n' "${top/#$HOME/~}" >&2
+}
+
+case "${1:-}" in
+  new) shift; cmd_new "$@" ;;
+  open) shift; cmd_open "$@" ;;
+  list|ls) cmd_list ;;
+  finish|rm) shift; cmd_finish "$@" ;;
+  -h|--help|help|"") sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) echo "zj-workspace: unknown command '$1' (try: zj-workspace help)" >&2; exit 2 ;;
+esac

@@ -20,6 +20,9 @@
 
    Project folders are read from ~/.config/zellij/project-roots
 
+   TASK WORKSPACES       menu: workspace (new) / spaces (jump) / finish
+                         shell: ws new | ws open | ws list | ws finish
+
 Sidebar (yazi) file opening   (same in plain yazi)
   o          menu: LazyVim (floating) / macOS app / Enter Path (current) /
              Enter Path (floating) / Reveal in Finder

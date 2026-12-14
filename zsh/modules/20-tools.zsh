@@ -20,4 +20,6 @@ if command -v nvim >/dev/null 2>&1; then
   alias vim="nvim"
   alias vi="nvim"
 fi
+# task workspaces (worktree + branch + agent tab): ws new | ws open | ws list | ws finish
+[[ -x ~/.config/zellij/bin/zj-workspace ]] && alias ws="$HOME/.config/zellij/bin/zj-workspace"
 true

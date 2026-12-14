@@ -11,6 +11,9 @@ float() {
 
 choice=$(printf '%s\n' \
   "project    open a project in a new tab" \
+  "workspace  new task: worktree + branch + agent in a new tab" \
+  "spaces     jump to a task workspace" \
+  "finish     remove this task workspace and close its tab" \
   "git        lazygit for this folder" \
   "docker     lazydocker" \
   "k8s        k9s" \
@@ -26,6 +29,9 @@ choice=$(printf '%s\n' \
 
 case "$choice" in
   project) exec "$Z/bin/zj-project" ;;
+  workspace) TT_WS_PAUSE=1 exec "$Z/bin/zj-workspace" new ;;
+  spaces)  TT_WS_PAUSE=1 exec "$Z/bin/zj-workspace" open ;;
+  finish)  TT_WS_PAUSE=1 exec "$Z/bin/zj-workspace" finish ;;
   git)
     if git -C "$PWD" rev-parse --git-dir >/dev/null 2>&1; then float git lazygit
     else printf '\n  %s is not a git repo.\n  Use "project" first to open one.\n\n  press enter\n' "${PWD/#$HOME/~}"; read -r; fi ;;

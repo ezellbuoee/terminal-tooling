@@ -173,6 +173,7 @@ Drop `SKIP_BREW=1` if the `Brewfile` changed.
 
 | want to change | edit |
 |---|---|
+| task workspaces (folder, agent, setup script) | `~/.config/terminal-tooling/workspace.conf`: `TT_WS_ROOT`, `TT_WS_AGENT`, `TT_WS_SETUP` (see [Daily keys](#5-daily-keys)) |
 | folders shown in the project picker | `~/.config/zellij/project-roots`, one folder per line (default `~/Documents/projects`) |
 | wallpaper, number of panes, sidebar tool | `terminal-tooling setup` (see [Setup mode](#setup-mode-wallpaper-panes-sidebar)) |
 | transparency | `background-opacity` in `~/.config/ghostty/config`, then cmd+shift+, |
@@ -226,6 +227,7 @@ config/
     bin/zj-menu          Alt+Space menu
     bin/zj-open          sidebar actions (vim / app / cd / cd-float / finder / smart)
     bin/zj-project       project picker
+    bin/zj-workspace     task workspaces: worktree + branch + agent tab (ws new/open/list/finish)
     bin/files-pane       starts yazi in the sidebar
     plugins/zjstatus.wasm
     GUIDE.md, HELP.txt   in-terminal manual and key list
@@ -239,7 +241,7 @@ zsh/
   local.zsh.example      template for ~/.config/terminal-tooling/local.zsh
   modules/               10-omz, 20-tools, 30-ghostty, 40-fzf, 50-keys,
                          60-mouse (click-to-move, cmd+c/v/z), 70-yazi, 90-starship
-tests/                   bash tests: test_loader.sh, test_install.sh, test_cli.sh, test_setup.sh
+tests/                   bash tests: test_loader.sh, test_install.sh, test_cli.sh, test_setup.sh, test_workspace.sh
 pictures/ghostty/        background images
 ```
 
@@ -247,7 +249,8 @@ pictures/ghostty/        background images
 
 | key | action |
 |---|---|
-| Alt+Space / F1 | menu: project, git, docker, k8s, monitor, session, tab, rename, close, help, guide |
+| Alt+Space / F1 | menu: project, workspace, spaces, finish, git, docker, k8s, monitor, session, tab, rename, close, help, guide |
+| Alt+Space → workspace | new task: pick a repo, name a branch → git worktree in `~/workspaces/<repo>/<branch>`, its own tab, `claude` started in the work pane. `spaces` jumps back to one, `finish` removes it (asks first) and closes the tab. Shell: `ws new [repo] [branch]`, `ws open`, `ws list`, `ws finish` |
 | Alt+f / Alt+c / Alt+m | floating quick shell / close focused pane / hide-show floating panes |
 | Alt+arrows | move between panes |
 | Alt+1…5, Alt+w | go to tab, close tab |

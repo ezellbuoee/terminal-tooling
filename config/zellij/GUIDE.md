@@ -93,6 +93,9 @@ The bottom bar shows the most important ones.
 | Entry | What happens |
 |---|---|
 | project | Fuzzy-pick a project folder → opens as a new tab with sidebar, shell, shell |
+| workspace | New task workspace: pick a repo, type a branch → git worktree in `~/workspaces/<repo>/<branch>`, new tab, agent (`claude`) started in the work pane |
+| spaces | Jump to an existing task workspace (reopens its tab if closed) |
+| finish | Remove the task workspace you are in (asks first, shows unsaved/unpushed work), optionally delete its branch, close the tab |
 | git | lazygit for the current folder (floating) |
 | docker | lazydocker (floating) |
 | k8s | k9s (floating) |
@@ -102,6 +105,17 @@ The bottom bar shows the most important ones.
 | help | The key cheat sheet (`~/.config/zellij/HELP.txt`) |
 
 Project folders come from `~/.config/zellij/project-roots` (one folder per line; git repos, Maven, Go and Node projects up to two levels deep are listed).
+
+### Task workspaces
+
+One workspace per task, each a separate git worktree on its own branch, so several agents can work
+on the same repo side by side without touching your main checkout. Same thing from a shell: `ws new [repo] [branch]`,
+`ws open`, `ws list`, `ws finish [--yes] [--delete-branch]`.
+
+* A new branch starts from `origin`'s default branch (after a fetch); an existing local or remote branch is checked out instead.
+* If the repo has an executable `.workspace-setup`, it runs inside each new workspace (`$TT_WS_REPO` is the main checkout), e.g. to copy `.env` or install dependencies.
+* Settings in `~/.config/terminal-tooling/workspace.conf`: `TT_WS_ROOT=~/workspaces`, `TT_WS_AGENT=claude` (empty = no agent), `TT_WS_SETUP=.workspace-setup`.
+* finish uses `git branch -d`, so an unmerged branch is kept.
 
 ### Sidebar (yazi) — same keys in plain `yazi`
 
@@ -203,6 +217,7 @@ Inside full-screen programs (yazi, nvim, lazygit) the mouse belongs to that prog
 |---|---|
 | Change the wallpaper | Edit `background-image` in the Ghostty config, then cmd+shift+, |
 | Make the wallpaper stronger / weaker | `background-image-opacity` (0.30 now) |
+| Start a task in its own worktree | ⌥Space → workspace (or `ws new`); done: ⌥Space → finish |
 | Add a project folder to the picker | Add the path to `~/.config/zellij/project-roots` |
 | Add a tool to the menu | Add a line to `zj-menu` (list + `case` branch) |
 | Change the bottom-bar hints | `format_center` in `layouts/dev.kdl`, then restart the session |
